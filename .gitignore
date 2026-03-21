@@ -1,0 +1,11 @@
+dataset/
+*.npy
+*.jpg
+*.csv
+*.zip
+*.jsonl
+*.pt
+*.pth
+__pycache__/
+venv/
+multi/

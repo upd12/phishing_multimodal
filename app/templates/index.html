@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>多模态钓鱼邮件智能检测平台</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body class="bg-slate-50 min-h-screen font-sans text-slate-800 selection:bg-blue-200">
+
+    <nav class="bg-slate-900 text-white shadow-xl border-b border-slate-800">
+        <div class="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
+            <div class="text-2xl font-black tracking-tight flex items-center">
+                <i class="fa-solid fa-shield-virus text-blue-400 mr-3 text-3xl"></i>
+                PhishGuard <span class="font-light ml-2 text-slate-300">多模态检测中心</span>
+            </div>
+            <div class="text-xs font-mono bg-slate-800 px-3 py-1.5 rounded-md border border-slate-700 text-green-400">
+                <i class="fa-solid fa-circle-check mr-1"></i> BERT + ResNet 融合引擎就绪
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-6xl mx-auto px-4 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8">
+
+        <div class="lg:col-span-5 flex flex-col gap-6">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
+                <h2 class="text-lg font-bold mb-4 text-slate-700 flex items-center">
+                    <i class="fa-solid fa-envelope-open-text mr-2 text-blue-500"></i> 提交可疑邮件
+                </h2>
+                <p class="text-sm text-slate-500 mb-6">请上传标准 <code>.eml</code> 格式的邮件文件，系统将自动拆解图文特征并进行深度神经网络检测。</p>
+
+                <form id="uploadForm" class="space-y-6">
+                    <div class="relative group">
+                        <div class="absolute -inset-0.5 bg-gradient-to-r from-blue-500 to-indigo-500 rounded-xl blur opacity-0 group-hover:opacity-20 transition duration-500"></div>
+                        <div class="relative flex justify-center px-6 pt-8 pb-10 border-2 border-slate-300 border-dashed rounded-xl hover:border-blue-500 bg-slate-50 transition-colors cursor-pointer" onclick="document.getElementById('fileInput').click()">
+                            <div class="space-y-2 text-center">
+                                <i class="fa-regular fa-file-code text-5xl text-slate-400 mb-3 group-hover:text-blue-500 transition-colors"></i>
+                                <div class="text-sm text-slate-600 font-medium">
+                                    <span class="text-blue-600">点击选择文件</span> 或拖拽到此处
+                                    <input id="fileInput" name="file" type="file" accept=".eml" required class="sr-only">
+                                </div>
+                                <p class="text-xs text-slate-400 font-mono" id="fileNameDisplay">支持格式: .eml</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button type="submit" id="submitBtn" class="w-full bg-blue-600 text-white font-bold py-3.5 px-4 rounded-xl hover:bg-blue-700 focus:ring-4 focus:ring-blue-200 transition-all flex justify-center items-center shadow-md">
+                        <i class="fa-solid fa-microchip mr-2"></i> 开始深度分析
+                    </button>
+                </form>
+            </div>
+
+            <div id="loading" class="hidden bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col items-center justify-center py-12">
+                <i class="fa-solid fa-radar fa-spin text-5xl text-blue-500 mb-4"></i>
+                <p class="text-slate-600 font-medium animate-pulse">正在拆解邮件特征并调度双模态专家...</p>
+            </div>
+        </div>
+
+        <div id="resultBox" class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden hidden flex-col">
+
+            <div id="resultHeader" class="px-8 py-8 text-center border-b border-slate-100">
+                <div id="statusIcon" class="text-6xl mb-4 drop-shadow-md"></div>
+                <h2 id="finalLabel" class="text-4xl font-black mb-2 tracking-tight"></h2>
+                <div class="inline-flex items-center px-4 py-1.5 rounded-full bg-slate-100 text-slate-600 font-mono text-sm">
+                    综合风险指数: <span id="riskScoreText" class="ml-2 font-bold text-lg"></span>
+                </div>
+            </div>
+
+            <div class="p-8 grid grid-cols-1 gap-8 bg-slate-50/50 flex-1">
+
+                <div>
+                    <h3 class="text-sm font-bold text-slate-400 uppercase tracking-wider mb-4 border-b border-slate-200 pb-2">AI 模型决策依据</h3>
+                    <div class="space-y-5">
+                        <div>
+                            <div class="flex justify-between text-sm font-bold text-slate-700 mb-1.5">
+                                <span class="flex items-center"><i class="fa-solid fa-file-word text-blue-500 mr-2"></i> 文本专家 (BERT) 评估概率</span>
+                                <span id="textProbValue" class="font-mono">--</span>
+                            </div>
+                            <div class="w-full bg-slate-200 rounded-full h-2">
+                                <div id="textProbBar" class="bg-blue-500 h-2 rounded-full transition-all duration-1000" style="width: 0%"></div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div class="flex justify-between text-sm font-bold text-slate-700 mb-1.5">
+                                <span class="flex items-center"><i class="fa-solid fa-camera text-purple-500 mr-2"></i> 视觉专家 (ResNet) 评估概率</span>
+                                <span id="imageProbValue" class="font-mono">--</span>
+                            </div>
+                            <div class="w-full bg-slate-200 rounded-full h-2">
+                                <div id="imageProbBar" class="bg-purple-500 h-2 rounded-full transition-all duration-1000" style="width: 0%"></div>
+                            </div>
+                        </div>
+
+                        <div class="p-4 bg-white rounded-xl border border-slate-200 shadow-sm mt-2">
+                            <div class="flex justify-between text-base font-black text-slate-800 mb-2">
+                                <span class="flex items-center"><i class="fa-solid fa-gavel text-rose-500 mr-2"></i> 门控融合网络裁定</span>
+                                <span id="fusionProbValue" class="font-mono text-lg">--</span>
+                            </div>
+                            <div class="w-full bg-slate-100 rounded-full h-3 shadow-inner overflow-hidden">
+                                <div id="fusionProbBar" class="h-3 rounded-full transition-all duration-1000 w-0"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <h3 class="text-sm font-bold text-slate-400 uppercase tracking-wider mb-4 border-b border-slate-200 pb-2">邮件结构解析详情</h3>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                        <div class="bg-white p-3 rounded-lg border border-slate-100">
+                            <span class="block text-xs text-slate-400 mb-1">发件人</span>
+                            <span id="metaFrom" class="font-medium text-slate-800 break-all"></span>
+                        </div>
+                        <div class="bg-white p-3 rounded-lg border border-slate-100">
+                            <span class="block text-xs text-slate-400 mb-1">主题</span>
+                            <span id="metaSubject" class="font-medium text-slate-800 break-all"></span>
+                        </div>
+                        <div class="bg-white p-3 rounded-lg border border-slate-100 md:col-span-2">
+                            <span class="block text-xs text-slate-400 mb-1">提取内容预览</span>
+                            <p id="metaPreview" class="text-slate-600 line-clamp-2 italic"></p>
+                        </div>
+                        <div class="bg-white p-3 rounded-lg border border-slate-100 flex items-center justify-between">
+                            <span class="text-xs text-slate-400">解析图片数</span>
+                            <span id="metaImageCount" class="font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">0</span>
+                        </div>
+                        <div class="bg-white p-3 rounded-lg border border-slate-100 flex items-center justify-between">
+                            <span class="text-xs text-slate-400">包含附件数</span>
+                            <span id="metaAttachCount" class="font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">0</span>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // 文件名显示逻辑
+        document.getElementById('fileInput').addEventListener('change', function(e) {
+            const fileName = e.target.files[0] ? e.target.files[0].name : '支持格式: .eml';
+            document.getElementById('fileNameDisplay').innerHTML = `<span class="text-blue-600 font-bold">${fileName}</span>`;
+        });
+
+        const form = document.getElementById('uploadForm');
+        const fileInput = document.getElementById('fileInput');
+        const loading = document.getElementById('loading');
+        const resultBox = document.getElementById('resultBox');
+        const submitBtn = document.getElementById('submitBtn');
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!fileInput.files.length) {
+                alert('请选择 .eml 文件');
+                return;
+            }
+
+            // 状态重置
+            const formData = new FormData();
+            formData.append('file', fileInput.files[0]);
+
+            resultBox.classList.add('hidden');
+            resultBox.classList.remove('flex');
+            loading.classList.remove('hidden');
+
+            const originalBtnHtml = submitBtn.innerHTML;
+            submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> 上传并分析中...';
+            submitBtn.disabled = true;
+
+            try {
+                // 你的原始 API 接口，完全不用改！
+                const resp = await fetch('/api/predict-email', { method: 'POST', body: formData });
+                const data = await resp.json();
+
+                if (!resp.ok) throw new Error(data.detail || '请求失败');
+
+                renderDashboard(data);
+
+            } catch (err) {
+                alert(`检测失败: ${err.message}`);
+                console.error(err);
+            } finally {
+                loading.classList.add('hidden');
+                submitBtn.innerHTML = originalBtnHtml;
+                submitBtn.disabled = false;
+            }
+        });
+
+        // 将 JSON 数据映射到高端图表上的逻辑
+        function renderDashboard(data) {
+            resultBox.classList.remove('hidden');
+            resultBox.classList.add('flex');
+
+            const isPhishing = data.label.toUpperCase() === 'PHISHING';
+
+            // 1. 头部状态渲染
+            const statusIcon = document.getElementById('statusIcon');
+            const finalLabel = document.getElementById('finalLabel');
+            const resultHeader = document.getElementById('resultHeader');
+
+            if (isPhishing) {
+                statusIcon.innerHTML = '<i class="fa-solid fa-radiation text-rose-500"></i>';
+                finalLabel.textContent = '高危：钓鱼邮件';
+                finalLabel.className = 'text-4xl font-black mb-3 tracking-tight text-rose-600';
+                resultHeader.className = 'px-8 py-8 text-center border-b border-rose-100 bg-rose-50';
+            } else {
+                statusIcon.innerHTML = '<i class="fa-solid fa-shield-check text-emerald-500"></i>';
+                finalLabel.textContent = '安全：正常邮件';
+                finalLabel.className = 'text-4xl font-black mb-3 tracking-tight text-emerald-600';
+                resultHeader.className = 'px-8 py-8 text-center border-b border-emerald-100 bg-emerald-50';
+            }
+
+            // 安全处理可能缺失的概率数据 (兜底)
+            const textProb = data.text_prob || 0;
+            const imgProb = data.image_prob || 0;
+            const fusionProb = data.fusion_prob || data.risk_score || 0;
+
+            document.getElementById('riskScoreText').textContent = (fusionProb * 100).toFixed(2) + '%';
+            document.getElementById('riskScoreText').className = isPhishing ? 'ml-2 font-bold text-lg text-rose-600' : 'ml-2 font-bold text-lg text-emerald-600';
+
+            // 2. 进度条动画渲染 (带一点点延迟让动画更流畅)
+            setTimeout(() => {
+                document.getElementById('textProbBar').style.width = `${textProb * 100}%`;
+                document.getElementById('textProbValue').textContent = `${(textProb * 100).toFixed(2)}%`;
+
+                document.getElementById('imageProbBar').style.width = `${imgProb * 100}%`;
+                document.getElementById('imageProbValue').textContent = `${(imgProb * 100).toFixed(2)}%`;
+
+                const fusionBar = document.getElementById('fusionProbBar');
+                fusionBar.style.width = `${fusionProb * 100}%`;
+                fusionBar.className = isPhishing
+                    ? 'bg-gradient-to-r from-rose-500 to-orange-400 h-3 rounded-full transition-all duration-1000'
+                    : 'bg-gradient-to-r from-emerald-400 to-teal-500 h-3 rounded-full transition-all duration-1000';
+                document.getElementById('fusionProbValue').textContent = `${(fusionProb * 100).toFixed(2)}%`;
+            }, 50);
+
+            // 3. 元数据解析渲染
+            document.getElementById('metaFrom').textContent = data.from || '未知发件人';
+            document.getElementById('metaSubject').textContent = data.subject || '无主题';
+            document.getElementById('metaPreview').textContent = data.text_preview ? data.text_preview.substring(0, 100) + '...' : '未提取到正文文本';
+
+            // 安全处理图片和附件数组
+            const imgCount = data.images ? data.images.length : 0;
+            const attCount = data.attachments ? data.attachments.length : 0;
+            document.getElementById('metaImageCount').textContent = imgCount;
+            document.getElementById('metaAttachCount').textContent = attCount;
+        }
+    </script>
+</body>
+</html>
