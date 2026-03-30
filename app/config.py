@@ -15,15 +15,21 @@ class Settings(BaseSettings):
     debug: bool = False
     base_dir: Path = Path(__file__).resolve().parents[1]
 
-    train_manifest: Path = Path("dataset/work/manifests/multimodal_train_1000.csv")
-    test_manifest: Path = Path("dataset/work/manifests/multimodal_test_200_balanced_main.csv")
+    # app/config.py (或者对应的位置)
+    train_manifest: str = "train_dataset_1600.csv"
+    test_manifest: str = "test_dataset_400.csv"
 
-    bert_model_name: str = "bert-base-uncased"
+    # 必须带上 : str，否则 Pydantic 会报错
+    # 修改为正斜杠，并确保路径指向包含 config.json 的文件夹
+    # 尝试使用双反斜杠，这是 Windows 最稳妥的路径写法
+    # 建议使用双反斜杠或正斜杠，并带上 r
+    # 使用双反斜杠 \\
+    bert_model_name: str = "D:\\bishe\\model_files\\mBERT"
     max_text_len: int = 128
-    image_size: int = 224
-    batch_size: int = 4
-    epochs: int = 3
-    learning_rate: float = 2e-5
+    image_size: int = 448
+    batch_size: int = 10
+    epochs: int = 15
+    learning_rate = 2e-5
 
     text_feature_dim: int = 256
     image_feature_dim: int = 256
@@ -34,7 +40,7 @@ class Settings(BaseSettings):
     device: str = "cpu"
 
     artifacts_dir: Path = Path("artifacts")
-    multimodal_model_path: Path = Path("artifacts/multimodal_model.pt")
+    multimodal_model_path: Path = Path("artifacts/multimodal_model_new_800.pt")
     train_features_path: Path = Path("artifacts/train_features.csv")
     test_features_path: Path = Path("artifacts/test_features.csv")
     meta_model_path: Path = Path("artifacts/meta_xgboost.joblib")

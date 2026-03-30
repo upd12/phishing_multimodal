@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Optional
+import os
 
 import pandas as pd
 import torch
@@ -7,17 +8,17 @@ from torch.utils.data import Dataset
 from transformers import AutoTokenizer
 
 from app.config import settings
-from app.utils.io_utils import normalize_relative_path
 from app.utils.text_image import build_image_transform, load_image_safe
+from app.utils.io_utils import normalize_relative_path
 
 
 class MultimodalEmailDataset(Dataset):
     def __init__(
-        self,
-        manifest_path: Path,
-        tokenizer_name: Optional[str] = None,
-        max_len: Optional[int] = None,
-        image_size: Optional[int] = None,
+            self,
+            manifest_path: Path,
+            tokenizer_name: Optional[str] = None,
+            max_len: Optional[int] = None,
+            image_size: Optional[int] = None,
     ):
         self.base_dir = settings.base_dir
         self.manifest_path = settings.resolve_path(manifest_path)
@@ -39,10 +40,29 @@ class MultimodalEmailDataset(Dataset):
 
         self.samples = df.to_dict(orient="records")
 
+        # === 核心修复逻辑开始 ===
+        # 1. 获取模型路径并处理 Windows 路径歧义
+        raw_path = tokenizer_name or settings.bert_model_name
+
+        # 2. 转换为绝对路径字符串，这能强迫 transformers 识别为本地文件夹而非远程 Repo ID
+        model_abs_path = os.path.abspath(raw_path)
+
+        print(f"[*] 正在从本地路径加载 Tokenizer: {model_abs_path}")
+
+        # 3. 检查关键文件是否存在，防止路径错误导致误报
+        if not os.path.exists(os.path.join(model_abs_path, "config.json")):
+            print(f"⚠️  警告: 在路径 {model_abs_path} 下未找到 config.json!")
+            print(f"请检查文件夹内是否直接包含模型文件，而不是嵌套在子文件夹中。")
+
+        # 4. 加载 Tokenizer，强制 local_files_only 绕过网络检查逻辑
         self.tokenizer = AutoTokenizer.from_pretrained(
-            tokenizer_name or settings.bert_model_name,
-            local_files_only=True
+            model_abs_path,
+            local_files_only=True,
+            trust_remote_code=True,
+            use_fast=False  # 多语言模型在 Windows 上建议关闭 Fast 模式以增强稳定性
         )
+        # === 核心修复逻辑结束 ===
+
         self.max_len = max_len or settings.max_text_len
         self.image_size = image_size or settings.image_size
         self.image_transform = build_image_transform(self.image_size)

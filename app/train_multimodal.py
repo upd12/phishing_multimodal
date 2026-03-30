@@ -5,6 +5,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from torch.optim import AdamW
 import pandas as pd
+import random
 
 from app.config import settings
 from app.data.multimodal_dataset import MultimodalEmailDataset
@@ -30,15 +31,15 @@ def build_model(device: torch.device):
     return model.to(device)
 
 
-import random  # 记得确保文件开头有这个导入
-
 def run_epoch(model, loader, optimizer, criterion, device, train: bool = True):
     if train:
         model.train()
     else:
         model.eval()
 
-    all_true, all_pred = [], []
+    all_true = []
+    # 分别收集三个分支的预测结果
+    text_preds_all, image_preds_all, fusion_preds_all = [], [], []
     total_loss = 0.0
     feature_rows = []
 
@@ -47,18 +48,6 @@ def run_epoch(model, loader, optimizer, criterion, device, train: bool = True):
         attention_mask = batch["attention_mask"].to(device)
         images = batch["image"].to(device)
         labels = batch["label"].to(device)
-
-        # === 核心魔法 1：模态随机丢弃 (Modality Dropout) ===
-        # 仅在训练阶段开启，模拟演习时随机捂住某一位专家的嘴
-        if train:
-            rand_val = random.random()
-            if rand_val < 0.30:
-                # 30% 的概率：强行清空文本输入，逼迫模型完全依赖图像分支
-                input_ids = torch.zeros_like(input_ids).to(device)
-                attention_mask = torch.zeros_like(attention_mask).to(device)
-            elif rand_val < 0.40:
-                # 10% 的概率 (0.30 到 0.40 之间)：强行清空图像输入
-                images = torch.zeros_like(images).to(device)
 
         if train and optimizer is not None:
             optimizer.zero_grad()
@@ -70,17 +59,19 @@ def run_epoch(model, loader, optimizer, criterion, device, train: bool = True):
                 images=images,
             )
 
+            # 获取三个分支的输出
             text_logits = outputs["text_logits"]
             image_logits = outputs["image_logits"]
             fusion_logits = outputs["fusion_logits"]
 
-            text_loss = criterion(text_logits, labels)
-            image_loss = criterion(image_logits, labels)
-            fusion_loss = criterion(fusion_logits, labels)
+            # 分别计算三个分支的 Loss
+            t_loss = criterion(text_logits, labels)
+            i_loss = criterion(image_logits, labels)
+            f_loss = criterion(fusion_logits, labels)
 
-            # === 核心魔法 2：激进的多任务辅助损失 ===
-            # 给图像分支极大的梯度权重 (1.5)，逼迫 ResNet 快速学习提取图片特征
-            loss = fusion_loss + 0.5 * text_loss + 1.5 * image_loss
+            # 均衡训练，让文本和图像特征同时独立学习并融合
+            # 【Exp A 配置】只让文本分支学习，屏蔽图像和融合
+            loss = 1.0 * t_loss + 0.0 * i_loss + 0.0 * f_loss
 
             if train and optimizer is not None:
                 loss.backward()
@@ -88,17 +79,22 @@ def run_epoch(model, loader, optimizer, criterion, device, train: bool = True):
 
         total_loss += loss.item()
 
-        preds = torch.argmax(fusion_logits, dim=1)
+        # 脱离梯度环境，收集概率和预测值
         all_true.extend(labels.cpu().tolist())
-        all_pred.extend(preds.cpu().tolist())
 
-        text_probs = torch.softmax(text_logits, dim=1)[:, 1].detach().cpu().tolist()
-        image_probs = torch.softmax(image_logits, dim=1)[:, 1].detach().cpu().tolist()
-        fusion_probs = torch.softmax(fusion_logits, dim=1)[:, 1].detach().cpu().tolist()
+        text_preds_all.extend(torch.argmax(text_logits.detach(), dim=1).cpu().tolist())
+        image_preds_all.extend(torch.argmax(image_logits.detach(), dim=1).cpu().tolist())
+        fusion_preds_all.extend(torch.argmax(fusion_logits.detach(), dim=1).cpu().tolist())
+
+        text_probs = torch.softmax(text_logits.detach(), dim=1)[:, 1].cpu().tolist()
+        image_probs = torch.softmax(image_logits.detach(), dim=1)[:, 1].cpu().tolist()
+        fusion_probs = torch.softmax(fusion_logits.detach(), dim=1)[:, 1].cpu().tolist()
+
+        batch_ids = batch.get("id", [str(i) for i in range(len(labels))])
 
         for i in range(len(labels)):
             feature_rows.append({
-                "id": batch["id"][i],
+                "id": batch_ids[i],
                 "label": int(labels[i].cpu().item()),
                 "text_prob": float(text_probs[i]),
                 "image_prob": float(image_probs[i]),
@@ -108,8 +104,15 @@ def run_epoch(model, loader, optimizer, criterion, device, train: bool = True):
                 "fusion_conf": float(max(fusion_probs[i], 1 - fusion_probs[i])),
             })
 
-    metrics = classification_metrics(all_true, all_pred)
-    return total_loss / max(len(loader), 1), metrics, all_true, all_pred, feature_rows
+    # 分别计算三个分支的指标
+    metrics = {
+        "text": classification_metrics(all_true, text_preds_all),
+        "image": classification_metrics(all_true, image_preds_all),
+        "fusion": classification_metrics(all_true, fusion_preds_all)
+    }
+
+    return total_loss / max(len(loader), 1), metrics, all_true, fusion_preds_all, feature_rows
+
 
 def main():
     print("train_multimodal started")
@@ -146,11 +149,18 @@ def main():
         train_loss, train_metrics, _, _, _ = run_epoch(
             model, train_loader, optimizer, criterion, device, train=True
         )
+        print(f"Epoch {epoch}/{settings.epochs} | train_loss={train_loss:.4f}")
+        # 分别打印三个分支的 Accuracy 和 Recall，方便观察变化
         print(
-            f"Epoch {epoch}/{settings.epochs} | "
-            f"train_loss={train_loss:.4f} | train_metrics={train_metrics}"
-        )
+            f"  --> [Text]   Acc: {train_metrics['text']['accuracy']:.4f}, Recall: {train_metrics['text']['recall']:.4f}")
+        print(
+            f"  --> [Image]  Acc: {train_metrics['image']['accuracy']:.4f}, Recall: {train_metrics['image']['recall']:.4f}")
+        print(
+            f"  --> [Fusion] Acc: {train_metrics['fusion']['accuracy']:.4f}, Recall: {train_metrics['fusion']['recall']:.4f}")
 
+    # 测试集最终评估
+    print("\n" + "=" * 50)
+    print("开始最终测试集评估...")
     test_loss, test_metrics, y_true, y_pred, test_features = run_epoch(
         model, test_loader, optimizer=None, criterion=criterion, device=device, train=False
     )
@@ -159,7 +169,12 @@ def main():
     )
 
     print(f"test_loss={test_loss:.4f}")
-    print(test_metrics)
+    print("\n🏆 === 消融实验三大分支最终结果 ===")
+    print(f"[Exp A: 纯文本分支] {test_metrics['text']}")
+    print(f"[Exp B: 纯图像分支] {test_metrics['image']}")
+    print(f"[Exp D: 完整融合层] {test_metrics['fusion']}")
+    print("===================================\n")
+
     print(report_text(y_true, y_pred))
 
     model_path = settings.resolve_path(settings.multimodal_model_path)
